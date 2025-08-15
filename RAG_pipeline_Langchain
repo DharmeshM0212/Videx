@@ -1,0 +1,54 @@
+from langchain.embeddings import HuggingFaceEmbeddings
+from langchain.vectorstores import Chroma
+from langchain.schema import Document
+from langchain.prompts import PromptTemplate
+from langchain.chains import RetrievalQA
+from langchain.llms import OpenAI  # or use Bedrock / Claude if later
+
+import os, json
+from pathlib import Path
+
+# ==== Config ====
+JSON_FOLDER = "generated_labels"
+CHROMA_DB = "video_index"
+MODEL_NAME = "all-MiniLM-L6-v2"
+
+# ==== Step 1: Load JSON files as Documents ====
+docs = []
+
+for file in os.listdir(JSON_FOLDER):
+    if not file.endswith(".json"):
+        continue
+    with open(os.path.join(JSON_FOLDER, file)) as f:
+        data = json.load(f)
+        text = f"{data['video']} - {data['predicted_label']}: {data['description']} at {data['timestamps']}"
+        metadata = {
+            "video": data["video"],
+            "label": data["predicted_label"],
+            "timestamps": ", ".join(map(str, data["timestamps"]))  
+        }
+
+        docs.append(Document(page_content=text, metadata=metadata))
+
+print(f"✅ Loaded {len(docs)} JSON files")
+
+embedding_model = HuggingFaceEmbeddings(model_name=MODEL_NAME)
+
+vectordb = Chroma.from_documents(docs, embedding=embedding_model, persist_directory=CHROMA_DB)
+vectordb.persist()
+
+retriever = vectordb.as_retriever(search_kwargs={"k": 3})
+
+while True:
+    query = input("🔍 Ask a question (or 'exit'): ")
+    if query.lower() == "exit":
+        break
+
+    results = retriever.get_relevant_documents(query)
+    print("\nTop Results:")
+    for doc in results:
+        meta = doc.metadata
+        print(f"🎬 {meta['video']}")
+        print(f"🏷️ {meta['label']} | 🕒 {meta['timestamps']}")
+        print(f"📄 {doc.page_content}")
+        print("———")

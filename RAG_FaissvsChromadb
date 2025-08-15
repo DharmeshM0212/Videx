@@ -1,0 +1,83 @@
+import os, json, time
+from langchain.schema import Document
+from langchain.embeddings import HuggingFaceEmbeddings
+from langchain.vectorstores import FAISS, Chroma
+from pathlib import Path
+
+JSON_FOLDER = "generated_labels"
+MODEL_NAME = "all-MiniLM-L6-v2"
+CHROMA_DB = "chroma_index"
+FAISS_DB = "faiss_index"
+
+def load_documents():
+    docs = []
+    for file in os.listdir(JSON_FOLDER):
+        if not file.endswith(".json"):
+            continue
+        with open(os.path.join(JSON_FOLDER, file)) as f:
+            data = json.load(f)
+            text = f"{data['video']} - {data['predicted_label']}: {data['description']} at {data['timestamps']}"
+            metadata = {
+                "video": data["video"],
+                "label": data["predicted_label"],
+                "timestamps": ", ".join(map(str, data["timestamps"]))  # ensure string
+            }
+            docs.append(Document(page_content=text, metadata=metadata))
+    return docs
+
+def benchmark_vectorstore(name, vectorstore_cls, docs, embedding_model, persist_dir=None):
+    print(f"\n🔍 Benchmarking: {name}")
+    
+    start_index = time.time()
+    if persist_dir:
+        db = vectorstore_cls.from_documents(docs, embedding=embedding_model, persist_directory=persist_dir)
+        db.persist()
+    else:
+        db = vectorstore_cls.from_documents(docs, embedding=embedding_model)
+    end_index = time.time()
+    
+    retriever = db.as_retriever(search_kwargs={"k": 3})
+    queries = ["when did fights happen", "was there fire", "any intrusion", "normal scenes"]
+    total_query_time = 0
+
+    for q in queries:
+        start_q = time.time()
+        results = retriever.get_relevant_documents(q)
+        end_q = time.time()
+        total_query_time += (end_q - start_q)
+
+    avg_query_time = total_query_time / len(queries)
+    
+    print(f"📦 Indexing time: {end_index - start_index:.2f} seconds")
+    print(f"⚡ Avg Query time: {avg_query_time:.4f} seconds/query")
+    print(f"✅ Total Queries: {len(queries)}")
+
+    return {
+        "name": name,
+        "index_time": end_index - start_index,
+        "avg_query_time": avg_query_time
+    }
+
+if __name__ == "__main__":
+    docs = load_documents()
+    print(f"📄 Loaded {len(docs)} documents")
+
+    embedding_model = HuggingFaceEmbeddings(model_name=MODEL_NAME)
+
+    results = []
+
+    
+    if os.path.exists(CHROMA_DB):
+        import shutil
+        shutil.rmtree(CHROMA_DB)
+    results.append(benchmark_vectorstore("ChromaDB", Chroma, docs, embedding_model, persist_dir=CHROMA_DB))
+
+    
+    results.append(benchmark_vectorstore("FAISS", FAISS, docs, embedding_model))
+
+   
+    print("\n📊 Benchmark Results:")
+    for r in results:
+        print(f"🧠 {r['name']}: Indexing = {r['index_time']:.2f}s | Avg Query = {r['avg_query_time']:.4f}s")
+
+

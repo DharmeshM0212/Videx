@@ -1,0 +1,43 @@
+import os
+import json
+import numpy as np
+from sentence_transformers import SentenceTransformer
+import faiss
+
+Label_path="C:/Users/DHARMESH M/Documents/Projects/Videxp/generated_labels"
+model = SentenceTransformer("all-MiniLM-L6-v2")
+metadata_list = []
+descriptions = []
+
+for file in os.listdir(Label_path):
+    if not file.endswith(".json"):
+        continue
+    with open(os.path.join(Label_path,file),'r') as f:
+        data=json.load(f)
+        metadata_list.append(data)
+        descriptions.append(data["description"])
+
+embeddings = model.encode(descriptions, convert_to_numpy=True)
+dim = embeddings.shape[1]
+index = faiss.IndexFlatL2(dim)
+index.add(embeddings)
+
+print(f"✅ Indexed {len(embeddings)} metadata entries")
+
+while True:
+    query = input("\n🔎 Enter your query (or type 'exit'): ").strip()
+    if query.lower() == "exit":
+        break
+
+    query_embedding = model.encode([query], convert_to_numpy=True)
+    D, I = index.search(query_embedding, k=3)  
+
+    print("\n📽️ Top Matching Videos:")
+    for idx in I[0]:
+        video = metadata_list[idx]
+        print(f"🎬 Video: {video['video']}")
+        print(f"🏷️ Label: {video['predicted_label']}")
+        print(f"📄 Description: {video['description']}")
+        print(f"🕒 Time(s): {video['timestamps']}")
+        print("———")
+         
